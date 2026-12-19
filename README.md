@@ -9,7 +9,7 @@ that delivery state with Confluence operational knowledge and linked GitHub
 development work. It turns those signals into a readiness score (0–100), a
 concrete risk list, and recommended next actions.
 
-The same analysis powers four surfaces:
+The same analysis powers every surface:
 
 - **In-issue release gate** — a Jira issue panel (`jira:issuePanel`, UI Kit /
   `render: native`). Open any work item in a fix version and see the release
@@ -26,9 +26,9 @@ The same analysis powers four surfaces:
   three actions as MCP tools, so any MCP client can invoke them.
 - **GitHub Pull Requests connector** — a `graph:connector` that ingests a
   repository and its pull requests into Teamwork Graph with Jira issue
-  associations. The dashboard and issue panel then read those graph links back
-  to show active, merged, stale and changes-requested pull requests beside the
-  release they affect.
+  associations. The dashboard, issue panel and agent/MCP tools then read those
+  graph links back to show or summarize active, merged, stale and
+  changes-requested pull requests beside the release they affect.
 
 ## How the score works
 

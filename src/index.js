@@ -54,12 +54,25 @@ export const handler = resolver.getDefinitions();
 
 /**
  * Action handlers receive { projectKey, versionName } from the action inputs.
- * They run as the app (asApp) since Rovo/tool callers have no user context on
- * the Jira data we aggregate - all data stays inside the installing tenant.
+ * Rovo supplies the invoking user's identity and cloud context to Forge actions,
+ * so these handlers deliberately use the same asUser analysis path as the Jira
+ * surfaces. That keeps Jira, Confluence and permission-filtered Teamwork Graph
+ * answers consistent instead of giving agents a different app-scoped answer.
  */
+function actionInvocation(event) {
+  const inputs = event.inputs || event.payload?.inputs || event.payload || event;
+  const context = event.context || event.payload?.context || {};
+  return { inputs, cloudId: context.cloudId };
+}
+
+async function analyseActionRelease(event) {
+  const { inputs, cloudId } = actionInvocation(event);
+  const { projectKey, versionName } = inputs;
+  return analyseRelease(projectKey, versionName, true, { cloudId });
+}
+
 export async function releaseStatus(event) {
-  const { projectKey, versionName } = event.inputs || event.payload || event;
-  const a = await analyseRelease(projectKey, versionName, false);
+  const a = await analyseActionRelease(event);
   if (a.error) return { error: a.error };
   return {
     score: a.score,
@@ -73,21 +86,25 @@ export async function releaseStatus(event) {
       runbookCount: a.documentation.runbooks?.length || 0,
       incidentCount: a.documentation.incidents?.length || 0,
     } : undefined,
+    development: a.development ? {
+      status: a.development.status,
+      queriedIssues: a.development.queriedIssues,
+      totalLinkedPullRequests: a.development.totalLinkedPullRequests,
+      counts: a.development.counts,
+    } : undefined,
     released: a.released,
     releaseDate: a.releaseDate,
   };
 }
 
 export async function releaseRisks(event) {
-  const { projectKey, versionName } = event.inputs || event.payload || event;
-  const a = await analyseRelease(projectKey, versionName, false);
+  const a = await analyseActionRelease(event);
   if (a.error) return { error: a.error };
   return { risks: a.risks, total: a.risks.length, actions: a.actions };
 }
 
 export async function releaseSummary(event) {
-  const { projectKey, versionName } = event.inputs || event.payload || event;
-  const a = await analyseRelease(projectKey, versionName, false);
+  const a = await analyseActionRelease(event);
   if (a.error) return { error: a.error };
   return { summary: summarizeText(a) };
 }
