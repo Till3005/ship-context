@@ -198,6 +198,13 @@ resources:
     path: src/frontend/issuePanel.jsx
 
 app:
+  rovo:
+    tag: shipctx
+    description: Assess Jira release readiness, risks and operational context
+    keywords:
+      - release
+      - readiness
+      - risk
   runtime:
     name: nodejs24.x
     memoryMB: 256
@@ -207,7 +214,7 @@ app:
 permissions:
   scopes:
     - read:jira-work
-    - write:comment:jira
+    - write:jira-work
     - read:issue:jira
     - read:project:jira
     - read:user:jira
