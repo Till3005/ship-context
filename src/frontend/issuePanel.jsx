@@ -24,6 +24,7 @@ import ForgeReconciler, {
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
 import { OperationalDocs } from './OperationalDocs';
+import { DevelopmentContext } from './DevelopmentContext';
 
 const GRADE_APPEARANCE = {
   'On track': 'success',
@@ -169,6 +170,7 @@ function IssuePanel() {
               </Inline>
 
               <OperationalDocs documentation={analysis.documentation} />
+          <DevelopmentContext development={analysis.development} />
 
               {analysis.risks.length > 0 && (
                 <DynamicTable

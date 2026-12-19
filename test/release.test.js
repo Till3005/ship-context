@@ -91,6 +91,7 @@ test('empty releases expose zero risk counts instead of an incomplete shape', ()
     priority: 0,
     unassigned: 0,
     flagged: 0,
+    pullRequest: 0,
   });
 });
 

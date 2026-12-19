@@ -8,6 +8,7 @@
  */
 
 import api, { route } from '@forge/api';
+import { applyPullRequestRisks, collectDevelopmentContext } from './development.js';
 
 const STALE_DAYS = 7;
 
@@ -212,11 +213,16 @@ export function formatVerdictComment(a) {
   const topRisk = a.risks[0]
     ? `${a.risks[0].key} — ${a.risks[0].reasons.join('; ')}`
     : 'No structural risk detected';
-  return [
+  const lines = [
     `[ShipContext release gate — ${a.grade}]`,
     `${a.projectKey} ${a.version}: readiness ${a.score}/100; ${a.donePercent}% complete.`,
     `Top risk: ${topRisk}.`,
-  ].join(' ');
+  ];
+  if (a.development?.totalLinkedPullRequests) {
+    const c = a.development.counts;
+    lines.push(`Development: ${c.open + c.draft} active pull request(s), ${c.merged} merged, ${c.needsWork} with requested changes.`);
+  }
+  return lines.join(' ');
 }
 
 function statusCategory(issue) {
@@ -327,13 +333,13 @@ export function computeScore(issues, risks) {
       score: 0,
       grade: 'No scope',
       donePercent: 0,
-      counts: { blocked: 0, stale: 0, unestimated: 0, priority: 0, unassigned: 0, flagged: 0 },
+      counts: { blocked: 0, stale: 0, unestimated: 0, priority: 0, unassigned: 0, flagged: 0, pullRequest: 0 },
     };
   }
   const done = issues.filter(isDone).length;
   const donePercent = Math.round((done / issues.length) * 100);
 
-  const counts = { blocked: 0, stale: 0, unestimated: 0, priority: 0, unassigned: 0, flagged: 0 };
+  const counts = { blocked: 0, stale: 0, unestimated: 0, priority: 0, unassigned: 0, flagged: 0, pullRequest: 0 };
   for (const r of risks) {
     if (r.reasons.some((x) => x.includes('Block'))) counts.blocked++;
     if (r.reasons.some((x) => x.includes('No update'))) counts.stale++;
@@ -341,6 +347,7 @@ export function computeScore(issues, risks) {
     if (r.reasons.some((x) => x.includes('priority'))) counts.priority++;
     if (r.reasons.some((x) => x === 'Unassigned')) counts.unassigned++;
     if (r.reasons.some((x) => x === 'Flagged as impediment')) counts.flagged++;
+    if (r.reasons.some((x) => x.toLowerCase().includes('pull request'))) counts.pullRequest++;
   }
 
   let penalty =
@@ -349,6 +356,7 @@ export function computeScore(issues, risks) {
     counts.flagged * 10 +
     counts.unassigned * 8 +
     counts.stale * 6 +
+    Math.min(counts.pullRequest * 8, 24) +
     Math.min(counts.unestimated * 3, 15);
 
   // Completion lifts the floor: 100% done can't be below 85.
@@ -370,6 +378,7 @@ function suggestedActions(risks, counts) {
   if (counts.priority) out.push('Get high-priority unfinished items assigned and started now.');
   if (counts.unassigned) out.push('Assign every unowned release item before trusting the forecast.');
   if (counts.flagged) out.push('Review flagged impediments with the team today.');
+  if (counts.pullRequest) out.push('Clear pull-request review feedback and reconcile merged code with Jira status.');
   if (counts.stale) out.push('Stale issues need a status update or a fresh owner.');
   if (counts.unestimated) out.push('Run a quick estimation pass on unestimated issues.');
   if (!out.length) out.push('No structural risks - keep tracking and do a final QA pass before release.');
@@ -380,7 +389,7 @@ function suggestedActions(risks, counts) {
  * Full release analysis for one project + version. Used by every surface
  * (dashboard resolver, agent actions, MCP tools).
  */
-export async function analyseRelease(projectKey, versionName, asUser = true) {
+export async function analyseRelease(projectKey, versionName, asUser = true, options = {}) {
   const versions = await listVersions(projectKey);
   const version = versions.find((v) => v.name.toLowerCase() === String(versionName).toLowerCase());
   if (!version) {
@@ -391,25 +400,38 @@ export async function analyseRelease(projectKey, versionName, asUser = true) {
   }
   const jql = `project = "${projectKey}" AND fixVersion = "${version.name.replace(/"/g, '\\"')}" ORDER BY status ASC, priority DESC`;
   const issues = await searchIssues(jql, asUser);
-  const risks = findRisks(issues);
-  const { score, grade, donePercent, counts } = computeScore(issues, risks);
+  const developmentCandidates = issues.filter((issue) => !isDone(issue));
 
-  // Confluence is a valuable signal but genuinely optional: some Jira sites
-  // do not run Confluence, and a user may not have permission to search it.
-  // Keep the release analysis available in both cases while making the
-  // degradation explicit instead of silently pretending there are no docs.
-  let documentation;
-  try {
-    documentation = await searchOperationalDocs(projectKey, version.name, asUser);
-  } catch (error) {
-    documentation = {
+  // Confluence and Teamwork Graph are valuable signals but genuinely optional:
+  // some sites do not run Confluence, graph scopes may not be granted, and a
+  // user may not have permission to see either data source. Fetch them in
+  // parallel and degrade explicitly rather than pretending empty means absent.
+  const documentationPromise = searchOperationalDocs(projectKey, version.name, asUser)
+    .catch((error) => ({
       status: 'unavailable',
       reason: error.message,
       runbooks: [],
       incidents: [],
       other: [],
-    };
-  }
+    }));
+  const developmentPromise = asUser
+    ? collectDevelopmentContext(developmentCandidates, options.cloudId)
+      .catch((error) => ({
+        status: 'unavailable',
+        reason: error.message,
+        queriedIssues: 0,
+        candidateIssues: Math.min(developmentCandidates.length, 20),
+        lookupLimit: 20,
+        totalLinkedPullRequests: 0,
+        counts: { open: 0, draft: 0, merged: 0, declined: 0, needsWork: 0, stale: 0 },
+        pullRequests: [],
+      }))
+    : Promise.resolve(undefined);
+  const [documentation, development] = await Promise.all([documentationPromise, developmentPromise]);
+
+  const structuralRisks = findRisks(issues);
+  const risks = applyPullRequestRisks(structuralRisks, developmentCandidates, development);
+  const { score, grade, donePercent, counts } = computeScore(issues, risks);
 
   const byStatus = { todo: 0, inprogress: 0, done: 0, other: 0 };
   for (const i of issues) {
@@ -441,6 +463,7 @@ export async function analyseRelease(projectKey, versionName, asUser = true) {
     riskCounts: counts,
     risks: risks.slice(0, 25),
     documentation,
+    development,
     actions,
     jql,
   };
@@ -461,6 +484,10 @@ export function summarizeText(a) {
   }
   if (a.documentation?.status === 'ok') {
     lines.push(`Operational context: ${a.documentation.runbooks.length} runbook/rollback page(s), ${a.documentation.incidents.length} incident/postmortem page(s) found in Confluence.`);
+  }
+  if (a.development?.totalLinkedPullRequests) {
+    const c = a.development.counts;
+    lines.push(`Development context: ${c.open + c.draft} active pull request(s), ${c.merged} merged, ${c.needsWork} with requested changes across ${a.development.queriedIssues} issue(s) checked in Teamwork Graph.`);
   }
   lines.push('Next actions:');
   for (const s of a.actions) lines.push(`- ${s}`);

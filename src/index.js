@@ -27,8 +27,8 @@ resolver.define('getVersions', async ({ payload }) => {
   return listVersions(payload.projectKey);
 });
 
-resolver.define('getAnalysis', async ({ payload }) => {
-  return analyseRelease(payload.projectKey, payload.versionName, true);
+resolver.define('getAnalysis', async ({ payload, context }) => {
+  return analyseRelease(payload.projectKey, payload.versionName, true, { cloudId: context?.cloudId });
 });
 
 // ---------- Issue panel release gate ----------
@@ -37,8 +37,8 @@ resolver.define('getIssueReleaseContext', async ({ payload }) => {
   return getIssueReleaseContext(payload.issueKey);
 });
 
-resolver.define('recordReleaseVerdict', async ({ payload }) => {
-  const analysis = await analyseRelease(payload.projectKey, payload.versionName, true);
+resolver.define('recordReleaseVerdict', async ({ payload, context }) => {
+  const analysis = await analyseRelease(payload.projectKey, payload.versionName, true, { cloudId: context?.cloudId });
   if (analysis.error) return { error: analysis.error };
   const comment = await addIssueComment(payload.issueKey, formatVerdictComment(analysis));
   return {

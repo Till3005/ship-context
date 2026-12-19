@@ -222,6 +222,8 @@ permissions:
     - write:object:jira
     - delete:object:jira
     - search:confluence
+    - read:graph:issue:jira
+    - read:graph:pull-request:external
   external:
     fetch:
       backend:
