@@ -54,11 +54,17 @@ export function normalizePullRequest(node, issueKey) {
   const status = String(node.status || 'unknown').toLowerCase();
   const lastUpdatedAt = node.lastUpdatedAt || null;
   const reviewers = node.reviewers || [];
+  const displayId = node.displayId || node.displayName || 'PR';
+  const rawTitle = node.title || node.displayName || 'Untitled pull request';
+  // Some graph providers include the display id in the title as well as in
+  // its dedicated field. Remove only that exact prefix so the UI never shows
+  // duplicated labels such as "#1 #1 Fix release gate".
+  const title = rawTitle.startsWith(`${displayId} `) ? rawTitle.slice(displayId.length + 1) : rawTitle;
   return {
     issueKey,
     id: node.id,
-    displayId: node.displayId || node.displayName || 'PR',
-    title: node.title || node.displayName || 'Untitled pull request',
+    displayId,
+    title,
     status,
     url: node.url,
     lastUpdatedAt,

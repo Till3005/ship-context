@@ -9,13 +9,9 @@ function statusLabel(pr) {
 }
 
 function PullRequestLine({ pr }) {
-  const label = `${pr.displayId} ${pr.title}`;
-  return (
-    <Text>
-      {pr.url ? <Link href={pr.url} openNewTab>{label}</Link> : label}
-      {` — ${pr.issueKey} · ${statusLabel(pr)}`}
-    </Text>
-  );
+  const label = `${pr.displayId} ${pr.title} — ${pr.issueKey} · ${statusLabel(pr)}`;
+  if (pr.url) return <Link href={pr.url} openNewTab>{label}</Link>;
+  return <Text>{label}</Text>;
 }
 
 export function DevelopmentContext({ development }) {
@@ -40,7 +36,7 @@ export function DevelopmentContext({ development }) {
     <Stack space="space.100">
       <Heading size="medium">Development context</Heading>
       <Text>
-        {development.queriedIssues}/{development.candidateIssues} unfinished issues checked in Teamwork Graph · {pullRequests.length} linked pull requests visible
+        {development.queriedIssues}/{development.candidateIssues} release issues checked in Teamwork Graph · {pullRequests.length} linked pull requests visible
       </Text>
       <Inline space="space.100">
         <Lozenge appearance="inprogress">{activeCount} active</Lozenge>

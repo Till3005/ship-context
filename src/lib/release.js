@@ -415,12 +415,12 @@ export async function analyseRelease(projectKey, versionName, asUser = true, opt
       other: [],
     }));
   const developmentPromise = asUser
-    ? collectDevelopmentContext(developmentCandidates, options.cloudId)
+    ? collectDevelopmentContext(issues, options.cloudId)
       .catch((error) => ({
         status: 'unavailable',
         reason: error.message,
         queriedIssues: 0,
-        candidateIssues: Math.min(developmentCandidates.length, 20),
+        candidateIssues: Math.min(issues.length, 20),
         lookupLimit: 20,
         totalLinkedPullRequests: 0,
         counts: { open: 0, draft: 0, merged: 0, declined: 0, needsWork: 0, stale: 0 },

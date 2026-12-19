@@ -7,7 +7,6 @@
 // an event payload).
 
 import api from '@forge/api';
-import { kvs } from '@forge/kvs';
 import { graph } from '@forge/teamwork-graph';
 
 const GITHUB_API = 'https://api.github.com';
@@ -46,6 +45,13 @@ export function summarizeReviewers(reviews) {
         ? 'needswork'
         : 'unapproved',
   }));
+}
+
+// DevOps container keys use `repositoryId` rather than the generic graph
+// `entityId` name. The backend rejects the generic spelling with a 400, so
+// keep this conversion in one small exported helper covered by a contract test.
+export function repositoryContainerKey(repoId) {
+  return { type: 'atlassian:repository', value: { repositoryId: repoId } };
 }
 
 async function mapWithConcurrency(items, limit, mapper) {
@@ -87,43 +93,48 @@ const githubHeaders = (token) => ({
 // connection form, and periodically afterwards as a health check. Keep it
 // read-only and cheap: a single repository metadata call.
 export const validateConnection = async (request) => {
-  const { repoOwner, repoName, token } = request.configProperties || {};
-  if (!repoOwner || !repoName) {
-    return { success: false, message: 'Repository owner and name are required.' };
-  }
+  try {
+    const { repoOwner, repoName, token } = request.configProperties || {};
+    console.log('[connector] Validating GitHub repository configuration', {
+      repoOwner,
+      repoName,
+      hasToken: Boolean(token),
+    });
+    if (!repoOwner || !repoName) {
+      return { success: false, message: 'Repository owner and name are required.' };
+    }
 
-  const response = await api.fetch(
-    `${GITHUB_API}/repos/${repoOwner}/${repoName}`,
-    { method: 'GET', headers: githubHeaders(token) },
-  );
+    const response = await api.fetch(
+      `${GITHUB_API}/repos/${repoOwner}/${repoName}`,
+      { method: 'GET', headers: githubHeaders(token) },
+    );
+    console.log(`[connector] GitHub repository validation returned HTTP ${response.status}`);
 
-  if (response.ok) return { success: true };
-  if (response.status === 401) {
-    return { success: false, message: 'The GitHub token is invalid or expired.' };
+    if (response.ok) return { success: true };
+    if (response.status === 401) {
+      return { success: false, reasonCode: 'INVALID_CREDENTIALS', message: 'The GitHub token is invalid or expired.' };
+    }
+    if (response.status === 404) {
+      return { success: false, reasonCode: 'INVALID_CONFIGURATION', message: `Repository ${repoOwner}/${repoName} was not found.` };
+    }
+    return { success: false, message: `GitHub returned HTTP ${response.status}.` };
+  } catch (error) {
+    console.error(`[connector] GitHub repository validation failed: ${error.message}`);
+    return { success: false, message: `GitHub validation failed: ${error.message}` };
   }
-  if (response.status === 404) {
-    return { success: false, message: `Repository ${repoOwner}/${repoName} was not found.` };
-  }
-  return { success: false, message: `GitHub returned HTTP ${response.status}.` };
 };
 
 // onConnectionChange — runs when the admin creates, updates or deletes the
-// connection. On CREATED/UPDATED we persist the config and re-ingest; on
-// DELETED we only clean local state (Atlassian removes graph data itself).
+// connection. CREATED/UPDATED ingest a fresh repository snapshot; DELETED only
+// acknowledges completion because Atlassian removes graph data itself.
 export const onConnectionChange = async (request) => {
   const { action, connectionId, configProperties } = request;
   const config = configProperties || {};
 
   if (action === 'DELETED') {
-    await kvs.delete(`conn:${connectionId}`);
     console.log(`[connector] Connection deleted: ${connectionId}`);
     return { success: true };
   }
-
-  await kvs.set(`conn:${connectionId}`, {
-    repoOwner: config.repoOwner,
-    repoName: config.repoName,
-  });
 
   const objects = await buildObjects(config);
   console.log(`[connector] Ingesting ${objects.length} objects for ${connectionId}`);
@@ -209,7 +220,7 @@ const buildObjects = async (config) => {
       url: pr.html_url,
       createdAt: pr.created_at,
       lastUpdatedAt: pr.updated_at,
-      containerKey: { type: 'atlassian:repository', value: { entityId: repoId } },
+      containerKey: repositoryContainerKey(repoId),
       permissions: everyone,
       // Teamwork Graph's typed ingestion contract expects associations as an
       // object with a `set` array (not a bare array). The keys are sufficient;
@@ -225,7 +236,7 @@ const buildObjects = async (config) => {
         displayId: `#${pr.number}`,
         title: pr.title,
         status: prStatus(pr),
-        author: pr.user ? { externalId: pr.user.login, name: pr.user.login } : undefined,
+        author: pr.user ? { externalId: pr.user.login } : undefined,
         sourceBranch: pr.head?.ref || '',
         destinationBranch: pr.base?.ref || '',
         reviewers: reviewersByNumber.get(pr.number) || [],

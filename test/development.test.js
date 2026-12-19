@@ -25,7 +25,7 @@ test('pull request graph nodes normalize review and activity signals', () => {
   const pr = normalizePullRequest({
     id: 'pr-1',
     displayId: '#7',
-    title: 'ABC-1 rollback fix',
+    title: '#7 ABC-1 rollback fix',
     status: 'DRAFT',
     url: 'https://github.com/example/repo/pull/7',
     lastUpdatedAt: updated,
@@ -33,6 +33,7 @@ test('pull request graph nodes normalize review and activity signals', () => {
     reviewers: [{ approvalStatus: 'NEEDSWORK' }],
   }, 'ABC-1');
 
+  assert.equal(pr.title, 'ABC-1 rollback fix');
   assert.equal(pr.status, 'draft');
   assert.equal(pr.active, true);
   assert.equal(pr.needsWork, true);

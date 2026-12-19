@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { extractJiraIssueKeys, summarizeReviewers } from '../src/connector.js';
+import { extractJiraIssueKeys, repositoryContainerKey, summarizeReviewers } from '../src/connector.js';
 
 test('Jira issue keys are extracted once from pull request metadata', () => {
   const keys = extractJiraIssueKeys(
@@ -31,4 +31,11 @@ test('reviewer decisions use the latest GitHub review state', () => {
 
 test('lowercase branch-style issue keys are normalised to Jira form', () => {
   assert.deepEqual(extractJiraIssueKeys(null, null, 'bugfix/mobl-29-follow-up'), ['MOBL-29']);
+});
+
+test('pull requests use the DevOps repository container key contract', () => {
+  assert.deepEqual(repositoryContainerKey('gh:owner/repo'), {
+    type: 'atlassian:repository',
+    value: { repositoryId: 'gh:owner/repo' },
+  });
 });
