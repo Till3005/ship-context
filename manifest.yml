@@ -1,4 +1,15 @@
 modules:
+  # In-issue release gate: the passive dashboard becomes an operational control
+  # at the exact place a release owner triages work.
+  jira:issuePanel:
+    - key: ship-context-release-gate
+      resource: issuePanel
+      resolver:
+        function: resolver
+      render: native
+      title: Release gate
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+
   jira:globalPage:
     - key: ship-context-main
       resource: main
@@ -66,8 +77,9 @@ modules:
       actionVerb: GET
       description: >
         Returns the readiness score (0-100, with grade), issue counts by status
-        category, and counts of risky issues (unresolved blockers, stale work,
-        unestimated items) for a Jira fix version.
+        category, counts of risky issues (unresolved blockers, stale work,
+        unestimated items), and Confluence runbook/incident context for a Jira
+        fix version.
       inputs:
         projectKey:
           title: Project key
@@ -182,8 +194,17 @@ modules:
 resources:
   - key: main
     path: src/frontend/index.jsx
+  - key: issuePanel
+    path: src/frontend/issuePanel.jsx
 
 app:
+  rovo:
+    tag: shipctx
+    description: Assess Jira release readiness, risks and operational context
+    keywords:
+      - release
+      - readiness
+      - risk
   runtime:
     name: nodejs24.x
     memoryMB: 256
@@ -193,12 +214,16 @@ app:
 permissions:
   scopes:
     - read:jira-work
+    - write:jira-work
     - read:issue:jira
     - read:project:jira
     - read:user:jira
     - read:object:jira
     - write:object:jira
     - delete:object:jira
+    - search:confluence
+    - read:graph:issue:jira
+    - read:graph:pull-request:external
   external:
     fetch:
       backend:

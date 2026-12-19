@@ -7,11 +7,80 @@
 // an event payload).
 
 import api from '@forge/api';
-import { kvs } from '@forge/kvs';
 import { graph } from '@forge/teamwork-graph';
 
 const GITHUB_API = 'https://api.github.com';
 const MAX_PRS = 50;
+
+// Pull request metadata commonly carries the Jira key in the title, branch
+// name or body. Extracting it here lets Teamwork Graph create a real issue ↔
+// PR relationship instead of indexing an orphaned development object.
+export function extractJiraIssueKeys(...parts) {
+  const text = parts.filter(Boolean).join('\n');
+  const matches = text.match(/\b[A-Z][A-Z0-9]{1,9}-\d+\b/gi) || [];
+  return [...new Set(matches.map((key) => key.toUpperCase()))].slice(0, 20);
+}
+
+// GitHub returns every review event, while Teamwork Graph wants the current
+// reviewer state. Keep the latest decision per reviewer and map GitHub's
+// uppercase states to the connector contract's lowercase enum.
+export function summarizeReviewers(reviews) {
+  const latest = new Map();
+  const ordered = [...(reviews || [])].sort((a, b) =>
+    new Date(a.submitted_at || 0) - new Date(b.submitted_at || 0),
+  );
+  for (const review of ordered) {
+    const login = review.user?.login;
+    if (!login) continue;
+    latest.set(login, review);
+  }
+  return [...latest.values()].map((review) => ({
+    externalId: review.user.login,
+    name: review.user.login,
+    avatar: review.user.avatar_url,
+    url: review.user.html_url,
+    approvalStatus: review.state === 'APPROVED'
+      ? 'approved'
+      : review.state === 'CHANGES_REQUESTED'
+        ? 'needswork'
+        : 'unapproved',
+  }));
+}
+
+// DevOps container keys use `repositoryId` rather than the generic graph
+// `entityId` name. The backend rejects the generic spelling with a 400, so
+// keep this conversion in one small exported helper covered by a contract test.
+export function repositoryContainerKey(repoId) {
+  return { type: 'atlassian:repository', value: { repositoryId: repoId } };
+}
+
+async function mapWithConcurrency(items, limit, mapper) {
+  const results = new Array(items.length);
+  let nextIndex = 0;
+  async function worker() {
+    while (nextIndex < items.length) {
+      const index = nextIndex;
+      nextIndex += 1;
+      results[index] = await mapper(items[index], index);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => worker()));
+  return results;
+}
+
+async function fetchReviewers(repoOwner, repoName, prNumber, headers) {
+  try {
+    const response = await api.fetch(
+      `${GITHUB_API}/repos/${repoOwner}/${repoName}/pulls/${prNumber}/reviews?per_page=100`,
+      { method: 'GET', headers },
+    );
+    if (!response.ok) return [];
+    return summarizeReviewers(await response.json());
+  } catch (error) {
+    console.warn(`[connector] Review lookup failed for PR #${prNumber}: ${error.message}`);
+    return [];
+  }
+}
 
 // Headers for every GitHub REST call. A token is optional (public repos).
 const githubHeaders = (token) => ({
@@ -24,43 +93,48 @@ const githubHeaders = (token) => ({
 // connection form, and periodically afterwards as a health check. Keep it
 // read-only and cheap: a single repository metadata call.
 export const validateConnection = async (request) => {
-  const { repoOwner, repoName, token } = request.configProperties || {};
-  if (!repoOwner || !repoName) {
-    return { success: false, message: 'Repository owner and name are required.' };
-  }
+  try {
+    const { repoOwner, repoName, token } = request.configProperties || {};
+    console.log('[connector] Validating GitHub repository configuration', {
+      repoOwner,
+      repoName,
+      hasToken: Boolean(token),
+    });
+    if (!repoOwner || !repoName) {
+      return { success: false, message: 'Repository owner and name are required.' };
+    }
 
-  const response = await api.fetch(
-    `${GITHUB_API}/repos/${repoOwner}/${repoName}`,
-    { method: 'GET', headers: githubHeaders(token) },
-  );
+    const response = await api.fetch(
+      `${GITHUB_API}/repos/${repoOwner}/${repoName}`,
+      { method: 'GET', headers: githubHeaders(token) },
+    );
+    console.log(`[connector] GitHub repository validation returned HTTP ${response.status}`);
 
-  if (response.ok) return { success: true };
-  if (response.status === 401) {
-    return { success: false, message: 'The GitHub token is invalid or expired.' };
+    if (response.ok) return { success: true };
+    if (response.status === 401) {
+      return { success: false, reasonCode: 'INVALID_CREDENTIALS', message: 'The GitHub token is invalid or expired.' };
+    }
+    if (response.status === 404) {
+      return { success: false, reasonCode: 'INVALID_CONFIGURATION', message: `Repository ${repoOwner}/${repoName} was not found.` };
+    }
+    return { success: false, message: `GitHub returned HTTP ${response.status}.` };
+  } catch (error) {
+    console.error(`[connector] GitHub repository validation failed: ${error.message}`);
+    return { success: false, message: `GitHub validation failed: ${error.message}` };
   }
-  if (response.status === 404) {
-    return { success: false, message: `Repository ${repoOwner}/${repoName} was not found.` };
-  }
-  return { success: false, message: `GitHub returned HTTP ${response.status}.` };
 };
 
 // onConnectionChange — runs when the admin creates, updates or deletes the
-// connection. On CREATED/UPDATED we persist the config and re-ingest; on
-// DELETED we only clean local state (Atlassian removes graph data itself).
+// connection. CREATED/UPDATED ingest a fresh repository snapshot; DELETED only
+// acknowledges completion because Atlassian removes graph data itself.
 export const onConnectionChange = async (request) => {
   const { action, connectionId, configProperties } = request;
   const config = configProperties || {};
 
   if (action === 'DELETED') {
-    await kvs.delete(`conn:${connectionId}`);
     console.log(`[connector] Connection deleted: ${connectionId}`);
     return { success: true };
   }
-
-  await kvs.set(`conn:${connectionId}`, {
-    repoOwner: config.repoOwner,
-    repoName: config.repoName,
-  });
 
   const objects = await buildObjects(config);
   console.log(`[connector] Ingesting ${objects.length} objects for ${connectionId}`);
@@ -99,9 +173,9 @@ const buildObjects = async (config) => {
   const repo = await repoResponse.json();
 
   const repoObject = {
-    schemaVersion: '1.0',
+    schemaVersion: '2.0',
     id: repoId,
-    updateSequenceNumber: 1,
+    updateSequenceNumber: Date.parse(repo.updated_at) || Date.now(),
     displayName: repo.full_name,
     description: repo.description || undefined,
     url: repo.html_url,
@@ -124,27 +198,52 @@ const buildObjects = async (config) => {
   }
   const pulls = await prResponse.json();
 
-  const prObjects = pulls.map((pr) => ({
-    schemaVersion: '1.0',
-    id: `${repoId}#${pr.number}`,
-    updateSequenceNumber: 1,
-    displayName: `#${pr.number} ${pr.title}`,
-    url: pr.html_url,
-    createdAt: pr.created_at,
-    lastUpdatedAt: pr.updated_at,
-    containerKey: { type: 'atlassian:repository', value: { id: repoId } },
-    permissions: everyone,
-    'atlassian:pull-request': {
-      displayId: `#${pr.number}`,
-      title: pr.title,
-      status: prStatus(pr),
-      author: pr.user ? { externalId: pr.user.login, name: pr.user.login } : undefined,
-      sourceBranch: pr.head?.ref || '',
-      destinationBranch: pr.base?.ref || '',
-      reviewers: [],
-      commentCount: pr.comments,
-    },
-  }));
+  // Review state is not embedded in the pull-list response. Fetch it only for
+  // open pulls - decisions on already-closed pulls cannot create an active
+  // release risk, and skipping them keeps tokenless public repositories well
+  // inside GitHub's unauthenticated rate budget. Failures degrade to an empty
+  // reviewer list rather than blocking repository ingestion altogether.
+  const openPulls = pulls.filter((pr) => pr.state === 'open');
+  const reviewerRows = await mapWithConcurrency(openPulls, 5, async (pr) => [
+    pr.number,
+    await fetchReviewers(repoOwner, repoName, pr.number, headers),
+  ]);
+  const reviewersByNumber = new Map(reviewerRows);
+
+  const prObjects = pulls.map((pr) => {
+    const issueKeys = extractJiraIssueKeys(pr.title, pr.body, pr.head?.ref);
+    return {
+      schemaVersion: '2.0',
+      id: `${repoId}#${pr.number}`,
+      updateSequenceNumber: Date.parse(pr.updated_at) || Date.now(),
+      displayName: `#${pr.number} ${pr.title}`,
+      url: pr.html_url,
+      createdAt: pr.created_at,
+      lastUpdatedAt: pr.updated_at,
+      containerKey: repositoryContainerKey(repoId),
+      permissions: everyone,
+      // Teamwork Graph's typed ingestion contract expects associations as an
+      // object with a `set` array (not a bare array). The keys are sufficient;
+      // Atlassian resolves either issue keys or numeric issue ids.
+      ...(issueKeys.length ? {
+        associations: {
+          updateSequenceNumber: Date.parse(pr.updated_at) || Date.now(),
+          lastUpdatedAt: pr.updated_at,
+          set: [{ associationType: 'issueIdOrKeys', values: issueKeys }],
+        },
+      } : {}),
+      'atlassian:pull-request': {
+        displayId: `#${pr.number}`,
+        title: pr.title,
+        status: prStatus(pr),
+        author: pr.user ? { externalId: pr.user.login } : undefined,
+        sourceBranch: pr.head?.ref || '',
+        destinationBranch: pr.base?.ref || '',
+        reviewers: reviewersByNumber.get(pr.number) || [],
+        commentCount: pr.comments,
+      },
+    };
+  });
 
   return [repoObject, ...prObjects];
 };

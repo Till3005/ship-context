@@ -12,6 +12,8 @@ import ForgeReconciler, {
   Spinner, Stack, Text,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
+import { OperationalDocs } from './OperationalDocs';
+import { DevelopmentContext } from './DevelopmentContext';
 
 const GRADE_APPEARANCE = {
   'On track': 'success',
@@ -130,6 +132,9 @@ function App() {
               <Lozenge appearance="success">{analysis.byStatus.done} done</Lozenge>
             </Inline>
           </Box>
+
+          <OperationalDocs documentation={analysis.documentation} />
+          <DevelopmentContext development={analysis.development} />
 
           <Stack space="space.100">
             <Heading size="medium">Risks ({analysis.risks.length})</Heading>
