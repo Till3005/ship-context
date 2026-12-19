@@ -5,7 +5,8 @@
   "license": "MIT",
   "private": true,
   "scripts": {
-    "lint": "eslint src/**/*"
+    "lint": "eslint src/**/*",
+    "test": "node --test test/*.test.js"
   },
   "devDependencies": {
     "eslint": "^8.56.0",
@@ -19,5 +20,6 @@
     "@forge/resolver": "^2.0.2",
     "@forge/teamwork-graph": "^5.4.0",
     "react": "^18.2.0"
-  }
+  },
+  "type": "module"
 }

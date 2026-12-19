@@ -2,7 +2,15 @@
  * Backend entry point: dashboard resolver + Rovo agent / MCP action handlers.
  */
 import Resolver from '@forge/resolver';
-import { analyseRelease, listProjects, listVersions, summarizeText } from './lib/release';
+import {
+  addIssueComment,
+  analyseRelease,
+  formatVerdictComment,
+  getIssueReleaseContext,
+  listProjects,
+  listVersions,
+  summarizeText,
+} from './lib/release';
 
 const resolver = new Resolver();
 
@@ -18,6 +26,23 @@ resolver.define('getVersions', async ({ payload }) => {
 
 resolver.define('getAnalysis', async ({ payload }) => {
   return analyseRelease(payload.projectKey, payload.versionName, true);
+});
+
+// ---------- Issue panel release gate ----------
+
+resolver.define('getIssueReleaseContext', async ({ payload }) => {
+  return getIssueReleaseContext(payload.issueKey);
+});
+
+resolver.define('recordReleaseVerdict', async ({ payload }) => {
+  const analysis = await analyseRelease(payload.projectKey, payload.versionName, true);
+  if (analysis.error) return { error: analysis.error };
+  const comment = await addIssueComment(payload.issueKey, formatVerdictComment(analysis));
+  return {
+    success: true,
+    commentId: comment.id,
+    message: `Verdict recorded on ${payload.issueKey}`,
+  };
 });
 
 export const handler = resolver.getDefinitions();
@@ -40,6 +65,11 @@ export async function releaseStatus(event) {
     totalIssues: a.totalIssues,
     byStatus: a.byStatus,
     riskCounts: a.riskCounts,
+    documentation: a.documentation ? {
+      status: a.documentation.status,
+      runbookCount: a.documentation.runbooks?.length || 0,
+      incidentCount: a.documentation.incidents?.length || 0,
+    } : undefined,
     released: a.released,
     releaseDate: a.releaseDate,
   };
