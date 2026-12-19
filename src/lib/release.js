@@ -175,7 +175,11 @@ export function classifyOperationalDocs(results, baseUrl = '') {
  */
 export async function searchOperationalDocs(projectKey, versionName, asUser = true) {
   const projectTerm = String(projectKey).replace(/[^A-Za-z0-9_-]/g, '');
-  const cql = `type=page AND text ~ "${projectTerm}" AND (title ~ "runbook" OR title ~ "run book" OR title ~ "rollback" OR title ~ "postmortem" OR title ~ "incident" OR title ~ "outage")`;
+  // CQL's `~` operator is term-oriented: a quoted multi-word phrase such as
+  // "run book" can make the whole OR group match nothing on Confluence Cloud,
+  // so the query uses single operational terms and leaves phrase handling to
+  // local classification.
+  const cql = `type=page AND text ~ "${projectTerm}" AND (title ~ "runbook" OR title ~ "rollback" OR title ~ "postmortem" OR title ~ "incident" OR title ~ "outage")`;
   const client = asUser ? api.asUser() : api.asApp();
   const res = await client.requestConfluence(
     route`/wiki/rest/api/search?cql=${cql}&limit=20`,
