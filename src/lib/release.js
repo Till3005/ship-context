@@ -152,9 +152,15 @@ export function classifyOperationalDocs(results, baseUrl = '') {
       : lower.includes('postmortem') || lower.includes('post-mortem') || lower.includes('incident') || lower.includes('outage')
         ? 'incident'
         : 'other';
-    const webui = doc._links?.webui;
+    // The search endpoint returns a UI-oriented wrapper rather than a plain
+    // content object: id and links may be nested under `content`, while newer
+    // responses also expose a direct relative `url`. Support all three shapes
+    // instead of depending on one undocumented serialization detail.
+    const content = doc.content || {};
+    const links = doc._links || content._links || {};
+    const webui = links.webui || doc.url;
     return {
-      id: doc.id,
+      id: doc.id || content.id,
       title,
       kind,
       url: webui ? `${baseUrl}${webui}` : undefined,

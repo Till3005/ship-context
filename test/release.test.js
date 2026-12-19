@@ -96,15 +96,18 @@ test('empty releases expose zero risk counts instead of an incomplete shape', ()
 
 test('operational documents are classified into runbooks and incident history', () => {
   const docs = classifyOperationalDocs([
-    { id: '1', title: 'ABC rollback runbook', _links: { webui: '/wiki/1' } },
-    { id: '2', title: 'ABC outage postmortem', _links: { webui: '/wiki/2' } },
-    { id: '3', title: 'ABC architecture notes', _links: { webui: '/wiki/3' } },
-  ], 'https://example.atlassian.net');
+    { id: '1', title: 'ABC rollback runbook', _links: { webui: '/spaces/ABC/pages/1' } },
+    { title: 'ABC outage postmortem', content: { id: '2', _links: { webui: '/spaces/ABC/pages/2' } } },
+    { title: 'ABC architecture notes', url: '/spaces/ABC/pages/3' },
+  ], 'https://example.atlassian.net/wiki');
 
   assert.equal(docs.runbooks.length, 1);
   assert.equal(docs.incidents.length, 1);
   assert.equal(docs.other.length, 1);
-  assert.equal(docs.runbooks[0].url, 'https://example.atlassian.net/wiki/1');
+  assert.equal(docs.runbooks[0].url, 'https://example.atlassian.net/wiki/spaces/ABC/pages/1');
+  assert.equal(docs.incidents[0].id, '2');
+  assert.equal(docs.incidents[0].url, 'https://example.atlassian.net/wiki/spaces/ABC/pages/2');
+  assert.equal(docs.other[0].url, 'https://example.atlassian.net/wiki/spaces/ABC/pages/3');
 });
 
 test('verdict comments carry the decision, score and leading risk', () => {
