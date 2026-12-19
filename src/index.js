@@ -1,7 +1,7 @@
 /**
  * Backend entry point: dashboard resolver + Rovo agent / MCP action handlers.
  */
-import Resolver from '@forge/resolver';
+import ResolverImport from '@forge/resolver';
 import {
   addIssueComment,
   analyseRelease,
@@ -10,8 +10,11 @@ import {
   listProjects,
   listVersions,
   summarizeText,
-} from './lib/release';
+} from './lib/release.js';
 
+// @forge/resolver is CommonJS; native ESM and Forge's bundler expose its
+// default export differently, so support both shapes at this module boundary.
+const Resolver = ResolverImport.default || ResolverImport;
 const resolver = new Resolver();
 
 // ---------- Dashboard resolver (global page) ----------
